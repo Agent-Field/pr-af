@@ -130,6 +130,10 @@ func resolvedHarnessBin(c config.AIIntegrationConfig) string {
 	return ""
 }
 
+// Version is the node version reported to the control plane and printed by
+// `pr-af --version`.
+const Version = "0.1.0"
+
 // BuildAgent constructs the PR-AF agent from the environment exactly as the
 // Python entry point does (app.py:26-50):
 //
@@ -165,7 +169,7 @@ func BuildAgent(defaultNodeID, defaultPort, description string) (*Node, error) {
 
 	cfg := agent.Config{
 		NodeID:        nodeID,
-		Version:       "0.1.0",
+		Version:       Version,
 		AgentFieldURL: server,
 		Token:         token,
 		ListenAddress: ":" + port,

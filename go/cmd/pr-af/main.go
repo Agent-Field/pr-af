@@ -27,12 +27,55 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log"
+	"os"
 
 	"github.com/Agent-Field/pr-af/go/internal/node"
 )
 
+const usage = `Usage: pr-af [-h | --help | --version]
+
+Starts the PR-AF review node: registers with the AgentField control plane
+(AGENTFIELD_SERVER, default http://localhost:8080) and serves on PORT
+(default 8007) until SIGINT/SIGTERM. All configuration is read from the
+environment (NODE_ID, PORT, AGENTFIELD_SERVER, AGENTFIELD_API_KEY,
+AGENT_CALLBACK_URL, PR_AF_PROVIDER, PR_AF_MODEL, PR_AF_HARNESS_BIN,
+OPENROUTER_API_KEY, GH_TOKEN, GITHUB_WEBHOOK_SECRET, PR_AF_BOT_MENTION).
+
+Options:
+  -h, --help   print this help and exit
+  --version    print the version and exit
+`
+
+// handleArgs processes the command-line arguments before anything is started.
+// It reports exit=true (with the exit code) when the process must stop without
+// building or serving the node: help and version requests, and any argument the
+// node does not understand. No arguments returns exit=false.
+func handleArgs(args []string, stdout, stderr io.Writer) (code int, exit bool) {
+	for _, arg := range args {
+		switch arg {
+		case "-h", "-help", "--help":
+			fmt.Fprint(stdout, usage)
+			return 0, true
+		case "-version", "--version":
+			fmt.Fprintf(stdout, "pr-af %s\n", node.Version)
+			return 0, true
+		}
+	}
+	if len(args) > 0 {
+		fmt.Fprintf(stderr, "pr-af: unknown argument %q\n\n%s", args[0], usage)
+		return 2, true
+	}
+	return 0, false
+}
+
 func main() {
+	if code, exit := handleArgs(os.Args[1:], os.Stdout, os.Stderr); exit {
+		os.Exit(code)
+	}
+
 	n, err := node.BuildAgent(
 		"pr-af",
 		"8007",
