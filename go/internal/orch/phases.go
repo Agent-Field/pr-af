@@ -50,6 +50,9 @@ func (o *Orchestrator) runIntake(ctx context.Context) (schemas.IntakeResult, err
 		o.prData = &prData
 	case strp(o.input.DiffText) != "":
 		diff := strp(o.input.DiffText)
+		if err := diffengine.ValidateUnifiedDiff(diff); err != nil {
+			return schemas.IntakeResult{}, badInput(fmt.Sprintf("invalid diff_text: %v", err))
+		}
 		parsed := diffengine.ParseUnifiedDiff(diff)
 		o.prData = &schemas.GitHubPRData{
 			Title:        "Local Diff Review",

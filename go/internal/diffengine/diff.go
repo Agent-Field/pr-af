@@ -19,6 +19,7 @@
 package diffengine
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -113,6 +114,104 @@ func ParseUnifiedDiff(diffText string) []schemas.FileChange {
 	}
 
 	return files
+}
+
+// ValidateUnifiedDiff checks that diffText is a non-empty, structurally valid
+// git unified diff: it must contain at least one "diff --git" file header,
+// every "@@" hunk header must be well-formed, and each hunk's body line counts
+// must match the counts declared in its header.
+func ValidateUnifiedDiff(diffText string) error {
+	if strings.TrimSpace(diffText) == "" {
+		return fmt.Errorf("diff_text is empty")
+	}
+
+	fileCount := 0
+	inFile := false
+	currentPath := ""
+	var currentHunk *hunkAccum
+	hunkOld, hunkNew := 0, 0
+
+	validateHunk := func() error {
+		if currentHunk == nil {
+			return nil
+		}
+		if hunkOld != currentHunk.oldCount || hunkNew != currentHunk.newCount {
+			loc := currentPath
+			if loc == "" {
+				loc = "<unknown>"
+			}
+			return fmt.Errorf("hunk %q in %s has line count mismatch (expected -%d +%d, got -%d +%d)",
+				currentHunk.header, loc, currentHunk.oldCount, currentHunk.newCount, hunkOld, hunkNew)
+		}
+		return nil
+	}
+
+	for _, line := range splitLines(diffText) {
+		switch {
+		case strings.HasPrefix(line, "diff --git"):
+			if err := validateHunk(); err != nil {
+				return err
+			}
+			fileCount++
+			inFile = true
+			currentPath = ""
+			currentHunk = nil
+			hunkOld, hunkNew = 0, 0
+
+		case strings.HasPrefix(line, "@@") && inFile:
+			if err := validateHunk(); err != nil {
+				return err
+			}
+			m := hunkRe.FindStringSubmatch(line)
+			if m == nil {
+				return fmt.Errorf("malformed hunk header %q", line)
+			}
+			currentHunk = &hunkAccum{
+				oldStart: atoiOr(m[1], 0),
+				oldCount: atoiOr(m[2], 1),
+				newStart: atoiOr(m[3], 0),
+				newCount: atoiOr(m[4], 1),
+				header:   line,
+			}
+			hunkOld, hunkNew = 0, 0
+			if currentHunk.oldCount == 0 && currentHunk.newCount == 0 {
+				currentHunk = nil
+			}
+
+		case currentHunk != nil && inFile:
+			switch {
+			case strings.HasPrefix(line, "\\"):
+				// "\ No newline at end of file" does not count toward old or new lines.
+			case strings.HasPrefix(line, "+"):
+				hunkNew++
+			case strings.HasPrefix(line, "-"):
+				hunkOld++
+			case strings.HasPrefix(line, " ") || line == "":
+				hunkOld++
+				hunkNew++
+			}
+			if hunkOld == currentHunk.oldCount && hunkNew == currentHunk.newCount {
+				currentHunk = nil
+				hunkOld, hunkNew = 0, 0
+			}
+
+		case strings.HasPrefix(line, "--- a/") && inFile:
+			if currentPath == "" {
+				currentPath = line[6:]
+			}
+
+		case strings.HasPrefix(line, "+++ b/") && inFile:
+			currentPath = line[6:]
+		}
+	}
+
+	if err := validateHunk(); err != nil {
+		return err
+	}
+	if fileCount == 0 {
+		return fmt.Errorf("no file diffs parsed (expected git unified diff with 'diff --git' headers)")
+	}
+	return nil
 }
 
 // buildFileChange ports _build_file_change: joins each hunk's lines with "\n"
