@@ -419,7 +419,8 @@ def _verify_signature(payload: bytes, signature: str, secret: str) -> bool:
     expected = "sha256=" + hmac.new(
         secret.encode(), payload, hashlib.sha256
     ).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    # Compare bytes: str inputs raise TypeError when the header is non-ASCII.
+    return hmac.compare_digest(expected.encode(), signature.encode("utf-8", "replace"))
 
 
 async def _fire_review(

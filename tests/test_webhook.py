@@ -192,3 +192,38 @@ async def test_label_trigger_dedupes_delivery_and_recent_pr(
     assert recent.json() == {"status": "ignored", "reason": "recently dispatched"}
     assert after_ttl.json()["status"] == "review_dispatched"
     assert fire_review.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_signature_header_is_rejected_with_401(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_module, "_WEBHOOK_SECRET", "s3cret")
+    fire_review = AsyncMock(return_value="exec_label")
+    monkeypatch.setattr(app_module, "_fire_review", fire_review)
+    transport = httpx.ASGITransport(app=_webhook_app(), raise_app_exceptions=False)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as webhook_client:
+        resp = await webhook_client.post(
+            "/webhook/github",
+            content=json.dumps(_label_payload("pr-af")).encode(),
+            headers=[
+                (b"x-github-event", b"pull_request"),
+                # raw 0xE9 bytes: Starlette decodes headers as latin-1, giving a non-ASCII str
+                (b"x-hub-signature-256", b"sha256=\xe9\xe9"),
+            ],
+        )
+
+    assert resp.status_code == 401
+    fire_review.assert_not_awaited()
+
+
+def test_verify_signature_accepts_valid_and_rejects_invalid() -> None:
+    import hashlib
+    import hmac
+
+    body = b'{"a": 1}'
+    good = "sha256=" + hmac.new(b"k", body, hashlib.sha256).hexdigest()
+    assert app_module._verify_signature(body, good, "k") is True
+    assert app_module._verify_signature(body, good[:-1] + "0", "k") is False
+    assert app_module._verify_signature(body, "sha256=\u00e9", "k") is False
